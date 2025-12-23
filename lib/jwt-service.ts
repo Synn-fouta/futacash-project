@@ -1,0 +1,1 @@
+// Service pour gérer les JWT multi-profil côté frontend

@@ -1,0 +1,44 @@
+import { createBrowserClient } from '@supabase/ssr';
+import type { Database } from '../database.types';
+
+// PROJET SUPABASE RÉEL
+const supabaseUrl = 'https://esjpqxqzsbhfvcxrudrc.supabase.co';
+const supabaseAnonKey = 'sb_publishable_YeDC61Q6x8CWWq_10ZCWrQ_L-HZPxu2';
+
+// SINGLETON - une seule instance
+let clientInstance: ReturnType<typeof createBrowserClient<Database>> | null = null;
+
+/**
+ * Crée ou retourne l'instance unique du client Supabase
+ */
+export function createClient() {
+  if (clientInstance) {
+    console.log('🔁 [SUPABASE] Retourne instance existante');
+    return clientInstance;
+  }
+  
+  console.log('🆕 [SUPABASE] Création nouvelle instance singleton');
+  
+  clientInstance = createBrowserClient<Database>(
+    supabaseUrl,
+    supabaseAnonKey,
+    {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
+        flowType: 'pkce',
+        debug: false, // Désactivé pour production
+      },
+    }
+  );
+  
+  return clientInstance;
+}
+
+/**
+ * Instance pré-créée pour usage direct
+ */
+export const supabaseClient = createClient();
+
+// Export des fonctions utilitaires existantes...

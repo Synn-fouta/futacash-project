@@ -1,0 +1,696 @@
+import { createClient } from '@supabase/supabase-js';
+import type { Database } from './database.types';
+
+// =============================================
+// VALEURS FORCÉES - PAS DE process.env
+// =============================================
+
+// PROJET SUPABASE RÉEL
+const supabaseUrl = 'https://esjpqxqzsbhfvcxrudrc.supabase.co';
+const supabaseAnonKey = 'sb_publishable_YeDC61Q6x8CWWq_10ZCWrQ_L-HZPxu2';
+const supabaseServiceKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVzanBxeHF6c2JoZnZjeHJ1ZHJjIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc2NjI1NTEzNSwiZXhwIjoxNzY2MjU1MTM1fQ.3cunwj6SVPn2vIv0PZpBH30ewyQUtTIpL9eofr3DcCQ';
+
+console.log('🚀 [SUPABASE] Client créé avec:', {
+  url: supabaseUrl,
+  anonKey: supabaseAnonKey.substring(0, 20) + '...',
+  serviceKey: supabaseServiceKey.substring(0, 20) + '...'
+});
+
+// =============================================
+// CLIENT SUPABASE PRINCIPAL (AVEC CONFIG OPTIMISÉE)
+// =============================================
+
+export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
+  auth: {
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: false, // ← CHANGER À false
+    flowType: 'pkce',
+    storage: {
+      getItem: (key) => {
+        if (typeof window === 'undefined') return null;
+        // Essayer localStorage d'abord
+        try {
+          return localStorage.getItem(key);
+        } catch {
+          // Fallback à sessionStorage si localStorage bloqué
+          return sessionStorage.getItem(key);
+        }
+      },
+      setItem: (key, value) => {
+        if (typeof window === 'undefined') return;
+        try {
+          localStorage.setItem(key, value);
+        } catch {
+          sessionStorage.setItem(key, value);
+        }
+      },
+      removeItem: (key) => {
+        if (typeof window === 'undefined') return;
+        try {
+          localStorage.removeItem(key);
+        } catch {
+          sessionStorage.removeItem(key);
+        }
+      }
+    },
+    storageKey: 'futacash-auth',
+    debug: true, // ← Activer pour le debug
+  },
+  global: {
+    headers: {
+      'X-Client-Info': 'futacash-web@1.0.0',
+    }
+  },
+});
+
+// =============================================
+// CLIENT ADMIN (pour opérations sécurisées)
+// =============================================
+
+export const supabaseAdmin = createClient<Database>(supabaseUrl, supabaseServiceKey, {
+  auth: {
+    persistSession: false,
+    autoRefreshToken: false,
+  },
+  global: {
+    headers: {
+      'apikey': supabaseServiceKey,
+      'Authorization': `Bearer ${supabaseServiceKey}`,
+      'X-Client-Info': 'futacash-admin@1.0.0'
+    }
+  }
+});
+
+// =============================================
+// FONCTIONS DE DEBUG SESSION
+// =============================================
+
+/**
+ * Debug complet de la session
+ */
+export const checkAuthSession = async () => {
+  try {
+    const { data, error } = await supabase.auth.getSession();
+    
+    console.log('🔐 [AUTH DEBUG] Session:', {
+      hasSession: !!data.session,
+      user: data.session?.user?.id,
+      email: data.session?.user?.email,
+      expiresAt: data.session?.expires_at,
+      expiresIn: data.session?.expires_at ? 
+        Math.floor((data.session.expires_at * 1000 - Date.now()) / 1000) + 's' : 'N/A',
+      error: error?.message
+    });
+    
+    // Vérifier les cookies si en browser
+    if (typeof window !== 'undefined') {
+      console.log('🍪 [AUTH DEBUG] Cookies présents:', {
+        accessToken: document.cookie.includes('sb-access-token'),
+        refreshToken: document.cookie.includes('sb-refresh-token'),
+        allCookies: document.cookie.split(';').map(c => c.trim()).filter(c => c.includes('sb-'))
+      });
+    }
+    
+    return { data, error };
+  } catch (error: any) {
+    console.error('❌ [AUTH DEBUG] Erreur:', error);
+    return { data: null, error };
+  }
+};
+
+/**
+ * Force la vérification et refresh de la session
+ */
+export const refreshAuthSession = async () => {
+  console.log('🔄 [AUTH] Refresh session...');
+  const { data, error } = await supabase.auth.refreshSession();
+  
+  console.log('🔄 [AUTH] Refresh résultat:', {
+    success: !error,
+    hasSession: !!data.session,
+    user: data.session?.user?.id
+  });
+  
+  return { data, error };
+};
+
+// =============================================
+// TYPES UTILITAIRES
+// =============================================
+
+export type User = Database['public']['Tables']['users']['Row'];
+export type Profile = Database['public']['Tables']['profiles']['Row'];
+export type Transaction = Database['public']['Tables']['transactions']['Row'];
+export type Referral = Database['public']['Tables']['referrals']['Row'];
+export type Wallet = Database['public']['Tables']['wallets']['Row'];
+export type AuditLog = Database['public']['Tables']['audit_logs']['Row'];
+
+// Types pour les insertions
+export type UserInsert = Database['public']['Tables']['users']['Insert'];
+export type ProfileInsert = Database['public']['Tables']['profiles']['Insert'];
+export type TransactionInsert = Database['public']['Tables']['transactions']['Insert'];
+export type WalletInsert = Database['public']['Tables']['wallets']['Insert'];
+
+// Types pour les mises à jour
+export type UserUpdate = Database['public']['Tables']['users']['Update'];
+export type ProfileUpdate = Database['public']['Tables']['profiles']['Update'];
+
+// Types pour les fonctions
+export type CreateUserProfileArgs = Database['public']['Functions']['create_user_profile']['Args'];
+export type CreateUserWalletArgs = Database['public']['Functions']['create_user_wallet']['Args'];
+
+// =============================================
+// FONCTIONS UTILITAIRES (OPTIMISÉES)
+// =============================================
+
+/**
+ * Teste la connexion à Supabase
+ */
+export const checkSupabaseConnection = async () => {
+  try {
+    console.log('🔌 [SUPABASE] Test de connexion...');
+    
+    // Test 1: Auth API d'abord
+    const { data: authData, error: authError } = await supabase.auth.getSession();
+    
+    if (authError) {
+      console.error('❌ [SUPABASE] Erreur Auth API:', authError);
+      throw new Error(`Auth error: ${authError.message}`);
+    }
+    
+    console.log('✅ [SUPABASE] Auth API OK');
+    
+    // Test 2: API REST (avec timeout)
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    
+    try {
+      const { data, error } = await supabase
+        .from('users')
+        .select('count')
+        .limit(1)
+        .abortSignal(controller.signal);
+      
+      clearTimeout(timeoutId);
+      
+      if (error) {
+        console.error('❌ [SUPABASE] Erreur REST API:', error);
+        return { 
+          connected: false, 
+          message: 'Auth works but REST API failed',
+          error: error.message,
+          authWorks: true
+        };
+      }
+      
+      console.log('✅ [SUPABASE] Connexion complète réussie!');
+      return { 
+        connected: true, 
+        message: 'Supabase connection successful',
+        count: data?.[0]?.count || 0,
+        authWorks: true
+      };
+    } catch (fetchError: any) {
+      console.error('❌ [SUPABASE] Timeout ou erreur fetch:', fetchError);
+      return { 
+        connected: false, 
+        message: 'Fetch timeout or error',
+        error: fetchError.message,
+        authWorks: true
+      };
+    }
+  } catch (error: any) {
+    console.error('❌ [SUPABASE] Test de connexion échoué:', error);
+    return { 
+      connected: false, 
+      message: `Connection failed: ${error.message || 'Unknown error'}`,
+      error: error.message,
+      authWorks: false
+    };
+  }
+};
+
+/**
+ * Récupère un utilisateur avec son profil
+ */
+export const getUserWithProfile = async (userId: string) => {
+  console.log(`[SUPABASE] getUserWithProfile('${userId}')`);
+  
+  const { data, error } = await supabase
+    .from('profiles')
+    .select(`
+      *,
+      user:users(*)
+    `)
+    .eq('user_id', userId)
+    .single();
+
+  return { data, error };
+};
+
+/**
+ * Récupère un profil avec son wallet
+ */
+export const getProfileWithWallet = async (profileId: string) => {
+  console.log(`[SUPABASE] getProfileWithWallet('${profileId}')`);
+  
+  const { data, error } = await supabase
+    .from('profiles')
+    .select(`
+      *,
+      wallets(*)
+    `)
+    .eq('id', profileId)
+    .single();
+
+  return { data, error };
+};
+
+/**
+ * INSERTION SÉCURISÉE D'UTILISATEUR (pour signup)
+ * Utilise supabaseAdmin pour bypass RLS temporairement
+ */
+export const secureUserInsert = async (
+  userId: string,
+  email: string,
+  phone: string,
+  fullName: string,
+  referralCode?: string
+) => {
+  console.log(`[SUPABASE] secureUserInsert pour:`, { userId, email });
+  
+  try {
+    // OPTION 1: Via supabaseAdmin (bypass RLS)
+    const { data, error } = await supabaseAdmin
+      .from('users')
+      .insert({
+        id: userId,
+        email: email,
+        phone: phone || '',
+        full_name: fullName || 'Utilisateur',
+        kyc_status: 'pending',
+        kyc_level: 0,
+        risk_score: 0,
+        is_blocked: false,
+        failed_login_attempts: 0,
+        created_by: 'signup_system',
+        nationality: 'SN',
+        date_of_birth: null,
+        national_id: null,
+        national_id_type: null,
+        address: null,
+        last_login_at: null,
+        last_password_change_at: null,
+      })
+      .select()
+      .single();
+    
+    if (error) {
+      console.error('❌ [SUPABASE] secureUserInsert échoué:', error);
+      
+      // OPTION 2: Fallback avec supabase normal (si RLS corrigé)
+      console.log('🔄 [SUPABASE] Tentative fallback avec client normal...');
+      const { data: fallbackData, error: fallbackError } = await supabase
+        .from('users')
+        .insert({
+          id: userId,
+          email: email,
+          phone: phone || '',
+          full_name: fullName || 'Utilisateur',
+          kyc_status: 'pending',
+          kyc_level: 0,
+          risk_score: 0,
+          is_blocked: false,
+          failed_login_attempts: 0,
+          created_by: 'signup_system',
+          nationality: 'SN',
+        } as any) // Type assertion temporaire
+        .select()
+        .single();
+      
+      if (fallbackError) {
+        throw new Error(`Double échec: 1) ${error.message}, 2) ${fallbackError.message}`);
+      }
+      
+      console.log('✅ [SUPABASE] User créé via fallback');
+      return { data: fallbackData, error: null };
+    }
+    
+    console.log('✅ [SUPABASE] User créé via admin client');
+    return { data, error: null };
+    
+  } catch (error: any) {
+    console.error('💥 [SUPABASE] secureUserInsert erreur fatale:', error);
+    return { data: null, error };
+  }
+};
+
+/**
+ * PROCESSUS COMPLET D'INSCRIPTION
+ */
+export const completeSignupProcess = async (
+  authUser: any,
+  phone: string,
+  fullName: string,
+  pinHash: string,
+  referralCode?: string
+) => {
+  console.log('🎯 [SUPABASE] Début processus inscription complet');
+  
+  const steps = {
+    userCreated: false,
+    profileCreated: false,
+    walletCreated: false,
+    referralApplied: false
+  };
+  
+  try {
+    // 1. Créer l'utilisateur dans public.users
+    console.log('1️⃣ Création user dans public.users...');
+    const { data: userData, error: userError } = await secureUserInsert(
+      authUser.id,
+      authUser.email!,
+      phone,
+      fullName,
+      referralCode
+    );
+    
+    if (userError) throw new Error(`Échec création user: ${userError.message}`);
+    steps.userCreated = true;
+    console.log('✅ Étape 1: User créé');
+    
+    // Pause pour laisser les triggers s'exécuter
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    
+    // 2. Créer le profil client
+    console.log('2️⃣ Création profil client...');
+    const { data: profileId, error: profileError } = await supabase
+      .rpc('create_user_profile', {
+        p_user_id: authUser.id,
+        p_profile_type: 'client'
+      });
+    
+    if (profileError) {
+      console.error('❌ RPC create_user_profile échoué:', profileError);
+      
+      // Fallback: création directe
+      console.log('🔄 Tentative création directe de profil...');
+      const { data: directProfile, error: directError } = await supabase
+        .from('profiles')
+        .insert({
+          user_id: authUser.id,
+          type: 'client',
+          is_active: true,
+          metadata: { created_via: 'signup_fallback' },
+          limits: {
+            daily_limit: 500000,
+            monthly_limit: 5000000,
+            single_transaction_limit: 250000,
+            daily_count: 10,
+            monthly_count: 100
+          },
+          created_by: 'signup_system'
+        })
+        .select('id')
+        .single();
+      
+      if (directError) throw new Error(`Échec création profil: ${directError.message}`);
+      
+      steps.profileCreated = true;
+      console.log('✅ Étape 2: Profil créé (fallback)');
+      
+      // Continuer avec l'ID du profil créé
+      const profileId = directProfile.id;
+      
+      // 3. Créer le wallet
+      console.log('3️⃣ Création wallet...');
+      const { error: walletError } = await supabase
+        .rpc('create_user_wallet', {
+          p_profile_id: profileId,
+          p_encrypted_pin_hash: pinHash
+        });
+      
+      if (walletError) throw new Error(`Échec création wallet: ${walletError.message}`);
+      steps.walletCreated = true;
+      console.log('✅ Étape 3: Wallet créé');
+      
+      return { success: true, profileId, steps };
+    }
+    
+    steps.profileCreated = true;
+    console.log('✅ Étape 2: Profil créé (RPC)');
+    
+    // 3. Créer le wallet
+    console.log('3️⃣ Création wallet...');
+    const { error: walletError } = await supabase
+      .rpc('create_user_wallet', {
+        p_profile_id: profileId,
+        p_encrypted_pin_hash: pinHash
+      });
+    
+    if (walletError) throw new Error(`Échec création wallet: ${walletError.message}`);
+    steps.walletCreated = true;
+    console.log('✅ Étape 3: Wallet créé');
+    
+    // 4. Appliquer le parrainage si code fourni
+    if (referralCode) {
+      console.log('4️⃣ Application parrainage...');
+      // Logique de parrainage (simplifiée)
+      steps.referralApplied = true;
+    }
+    
+    console.log('🎉 [SUPABASE] Inscription complète réussie!');
+    return { success: true, profileId, steps };
+    
+  } catch (error: any) {
+    console.error('💥 [SUPABASE] Échec processus inscription:', error);
+    
+    // Cleanup partiel en cas d'échec
+    if (steps.userCreated && !steps.profileCreated) {
+      console.warn('⚠️ Cleanup partiel nécessaire');
+    }
+    
+    return { 
+      success: false, 
+      error: error.message,
+      steps,
+      partialCleanupNeeded: steps.userCreated && !steps.profileCreated
+    };
+  }
+};
+
+/**
+ * Crée un wallet pour un profil
+ */
+export const createWalletForProfile = async (profileId: string, encryptedPinHash: string) => {
+  console.log(`[SUPABASE] createWalletForProfile:`, { profileId });
+  
+  const { data, error } = await supabase
+    .rpc('create_user_wallet', {
+      p_profile_id: profileId,
+      p_encrypted_pin_hash: encryptedPinHash
+    });
+
+  console.log(`[SUPABASE] Résultat RPC create_user_wallet:`, { 
+    data, 
+    error: error?.message 
+  });
+
+  return { data, error };
+};
+
+/**
+ * Vérifie les permissions d'admin
+ */
+export const checkAdminPermission = async (profileId: string) => {
+  console.log(`[SUPABASE] checkAdminPermission('${profileId}')`);
+  
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('type, is_active, metadata')
+    .eq('id', profileId)
+    .single();
+
+  if (error || !data) {
+    console.log(`[SUPABASE] checkAdminPermission error:`, error);
+    return false;
+  }
+  
+  const isAdmin = data.type === 'admin' && data.is_active === true;
+  console.log(`[SUPABASE] checkAdminPermission result:`, { isAdmin });
+  return isAdmin;
+};
+
+/**
+ * Vérifie les permissions de super admin
+ */
+export const checkSuperAdminPermission = async (profileId: string) => {
+  console.log(`[SUPABASE] checkSuperAdminPermission('${profileId}')`);
+  
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('type, is_active, metadata')
+    .eq('id', profileId)
+    .single();
+
+  if (error || !data) {
+    console.log(`[SUPABASE] checkSuperAdminPermission error:`, error);
+    return false;
+  }
+  
+  const isAdmin = data.type === 'admin' && data.is_active === true;
+  const isSuperAdmin = data.metadata?.is_super_admin === true;
+  const result = isAdmin && isSuperAdmin;
+  
+  console.log(`[SUPABASE] checkSuperAdminPermission result:`, { 
+    isAdmin, 
+    isSuperAdmin, 
+    result 
+  });
+  
+  return result;
+};
+
+/**
+ * Fonction de test pour vérifier que Supabase fonctionne
+ */
+export const testSupabaseSetup = async () => {
+  console.log('🧪 [SUPABASE] Test du setup complet...');
+  
+  const results = {
+    connection: false,
+    auth: false,
+    tables: [] as string[],
+    functions: [] as string[]
+  };
+  
+  try {
+    // Test de connexion
+    const connectionTest = await checkSupabaseConnection();
+    results.connection = connectionTest.connected;
+    results.auth = connectionTest.authWorks || false;
+    
+    console.log('✅ [SUPABASE] Test setup complet terminé:', results);
+    return results;
+  } catch (error) {
+    console.error('❌ [SUPABASE] Test setup échoué:', error);
+    return results;
+  }
+};
+
+// =============================================
+// ANCIENNES FONCTIONS (COMPATIBILITÉ)
+// =============================================
+
+/**
+ * Crée un nouvel utilisateur avec son profil
+ * @deprecated Utiliser completeSignupProcess à la place
+ */
+export const createNewUserWithProfile = async (
+  userData: UserInsert, 
+  profileType: 'client' | 'merchant' | 'admin' = 'client'
+) => {
+  console.warn('⚠️ [SUPABASE] createNewUserWithProfile est déprécié, utilisez completeSignupProcess');
+  
+  try {
+    // Étape 1: Créer l'utilisateur dans la table users
+    const { data: user, error: userError } = await supabase
+      .from('users')
+      .insert({
+        ...userData,
+        created_by: 'signup_system',
+        kyc_status: 'pending',
+        kyc_level: 0,
+        risk_score: 0,
+        is_blocked: false,
+        failed_login_attempts: 0
+      })
+      .select()
+      .single();
+
+    if (userError) {
+      console.error('❌ [SUPABASE] Erreur création user:', userError);
+      throw userError;
+    }
+
+    // Étape 2: Créer le profil via fonction RPC
+    const { data: profileId, error: profileError } = await supabase
+      .rpc('create_user_profile', {
+        p_user_id: user.id,
+        p_profile_type: profileType
+      });
+
+    if (profileError) {
+      // Fallback: Créer le profil directement si la RPC échoue
+      console.warn('⚠️ [SUPABASE] RPC failed, trying direct insert...');
+      
+      const { data: directProfile, error: directError } = await supabase
+        .from('profiles')
+        .insert({
+          user_id: user.id,
+          type: profileType,
+          is_active: true,
+          metadata: {
+            created_via: 'direct_insert_fallback',
+            profile_type: profileType,
+            creation_timestamp: Date.now()
+          },
+          limits: profileType === 'client' ? {
+            daily_limit: 500000,
+            monthly_limit: 5000000,
+            single_transaction_limit: 250000,
+            daily_count: 10,
+            monthly_count: 100
+          } : profileType === 'merchant' ? {
+            daily_limit: 2000000,
+            monthly_limit: 20000000,
+            single_transaction_limit: 1000000,
+            daily_count: 50,
+            monthly_count: 500
+          } : {
+            daily_limit: 10000000,
+            monthly_limit: 100000000,
+            single_transaction_limit: 5000000,
+            daily_count: 1000,
+            monthly_count: 10000
+          },
+          created_by: 'direct_insert_fallback'
+        })
+        .select('id')
+        .single();
+      
+      if (directError) {
+        console.error('❌ [SUPABASE] Direct insert also failed:', directError);
+        throw directError;
+      }
+      
+      return { 
+        user, 
+        profileId: directProfile.id, 
+        error: null,
+        usedFallback: true 
+      };
+    }
+
+    return { user, profileId, error: null, usedFallback: false };
+  } catch (error) {
+    console.error(`❌ [SUPABASE] Erreur createNewUserWithProfile:`, error);
+    return { 
+      user: null, 
+      profileId: null, 
+      error,
+      usedFallback: false 
+    };
+  }
+};
+
+// Exécuter un test au chargement
+if (typeof window !== 'undefined') {
+  // En mode développement seulement
+  if (process.env.NODE_ENV === 'development') {
+    setTimeout(() => {
+      testSupabaseSetup().catch(console.error);
+    }, 2000);
+  }
+}
